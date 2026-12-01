@@ -52,41 +52,41 @@ test("flags GUI and non-runtime files inside a staged bundle", () => {
 test("parses GNU sha256sum lines", () => {
   const sums = parseSha256Sums(
     "abc\n" +
-      "4510f31ca4816863b037a77dc5fdcda587d9db2be5946beb642c3d27babd960c  mingle-0.4.15-linux-amd64.tar.gz\n" +
-      "28825c1e64d37e84c2ac5a005182bd9a5ad4c1365abe50e0fad9fe53aa1d7d06 *mingle-0.4.15-linux-arm64.tar.gz\n",
+      "da7cc3b779f076cabe93ce4c200cc0860879a8bbf54875ed3be5c44e119ff0fe  mingle-0.4.16-linux-amd64.tar.gz\n" +
+      "fda3c4551f5ca640b845e785d44c20bb4fc1de8554ff2829599b7cc31ecf1ffe *mingle-0.4.16-linux-arm64.tar.gz\n",
   );
-  assert.equal(sums.get("mingle-0.4.15-linux-amd64.tar.gz"), "4510f31ca4816863b037a77dc5fdcda587d9db2be5946beb642c3d27babd960c");
-  assert.equal(sums.get("mingle-0.4.15-linux-arm64.tar.gz"), "28825c1e64d37e84c2ac5a005182bd9a5ad4c1365abe50e0fad9fe53aa1d7d06");
+  assert.equal(sums.get("mingle-0.4.16-linux-amd64.tar.gz"), "da7cc3b779f076cabe93ce4c200cc0860879a8bbf54875ed3be5c44e119ff0fe");
+  assert.equal(sums.get("mingle-0.4.16-linux-arm64.tar.gz"), "fda3c4551f5ca640b845e785d44c20bb4fc1de8554ff2829599b7cc31ecf1ffe");
   assert.equal(sums.has("abc"), false);
 });
 
 test("upstream pin describes the official release and this package revision", async () => {
   const upstream = await loadUpstream();
-  assert.equal(upstream.version, "0.4.15");
+  assert.equal(upstream.version, "0.4.16");
   assert.equal(upstream.revision, 1);
-  assert.equal(upstream.packagingVersion, "0.4.15-1");
-  assert.equal(upstream.tag, "v0.4.15-1");
+  assert.equal(upstream.packagingVersion, "0.4.16-1");
+  assert.equal(upstream.tag, "v0.4.16-1");
   assert.equal(
     upstream.sumsUrl,
-    "https://github.com/earayu/Mingle/releases/download/v0.4.15/SHA256SUMS",
+    "https://github.com/earayu/Mingle/releases/download/v0.4.16/SHA256SUMS",
   );
-  assert.equal(upstream.archives.amd64.filename, "mingle-0.4.15-linux-amd64.tar.gz");
+  assert.equal(upstream.archives.amd64.filename, "mingle-0.4.16-linux-amd64.tar.gz");
   assert.equal(
     upstream.archives.amd64.url,
-    "https://github.com/earayu/Mingle/releases/download/v0.4.15/mingle-0.4.15-linux-amd64.tar.gz",
+    "https://github.com/earayu/Mingle/releases/download/v0.4.16/mingle-0.4.16-linux-amd64.tar.gz",
   );
   assert.equal(
     upstream.archives.amd64.sha256,
-    "4510f31ca4816863b037a77dc5fdcda587d9db2be5946beb642c3d27babd960c",
+    "da7cc3b779f076cabe93ce4c200cc0860879a8bbf54875ed3be5c44e119ff0fe",
   );
-  assert.equal(upstream.archives.arm64.filename, "mingle-0.4.15-linux-arm64.tar.gz");
+  assert.equal(upstream.archives.arm64.filename, "mingle-0.4.16-linux-arm64.tar.gz");
   assert.equal(
     upstream.archives.arm64.url,
-    "https://github.com/earayu/Mingle/releases/download/v0.4.15/mingle-0.4.15-linux-arm64.tar.gz",
+    "https://github.com/earayu/Mingle/releases/download/v0.4.16/mingle-0.4.16-linux-arm64.tar.gz",
   );
   assert.equal(
     upstream.archives.arm64.sha256,
-    "28825c1e64d37e84c2ac5a005182bd9a5ad4c1365abe50e0fad9fe53aa1d7d06",
+    "fda3c4551f5ca640b845e785d44c20bb4fc1de8554ff2829599b7cc31ecf1ffe",
   );
 });
 

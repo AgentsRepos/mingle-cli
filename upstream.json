@@ -1,16 +1,16 @@
 {
   "upstreamRepo": "earayu/Mingle",
   "upstreamUrl": "https://github.com/earayu/Mingle",
-  "upstreamVersion": "0.4.15",
+  "upstreamVersion": "0.4.16",
   "packagingRevision": 1,
   "archives": {
     "amd64": {
-      "filename": "mingle-0.4.15-linux-amd64.tar.gz",
-      "sha256": "4510f31ca4816863b037a77dc5fdcda587d9db2be5946beb642c3d27babd960c"
+      "filename": "mingle-0.4.16-linux-amd64.tar.gz",
+      "sha256": "da7cc3b779f076cabe93ce4c200cc0860879a8bbf54875ed3be5c44e119ff0fe"
     },
     "arm64": {
-      "filename": "mingle-0.4.15-linux-arm64.tar.gz",
-      "sha256": "28825c1e64d37e84c2ac5a005182bd9a5ad4c1365abe50e0fad9fe53aa1d7d06"
+      "filename": "mingle-0.4.16-linux-arm64.tar.gz",
+      "sha256": "fda3c4551f5ca640b845e785d44c20bb4fc1de8554ff2829599b7cc31ecf1ffe"
     }
   }
 }
