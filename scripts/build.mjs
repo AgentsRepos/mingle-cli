@@ -84,6 +84,8 @@ async function buildArch(arch) {
   await chmod(path.join(bundleDir, "mingle-cli"), 0o755);
   await copyFile(path.join(ROOT, "packaging", "mingle-cli-service.sh"), path.join(bundleDir, "mingle-cli-service"));
   await chmod(path.join(bundleDir, "mingle-cli-service"), 0o755);
+  await copyFile(path.join(ROOT, "install.sh"), path.join(bundleDir, "install.sh"));
+  await chmod(path.join(bundleDir, "install.sh"), 0o755);
   await writeBundleDocs(bundleDir, arch);
 
   const home = await mkdirTemp(`mingle-cli-smoke-${arch}-`);
@@ -159,7 +161,19 @@ async function writeBundleDocs(bundleDir, arch) {
       "or the unit. run does not change those variables. start, stop,",
       "restart, and status do not run daemon-reload. After a unit file",
       "changes on disk, run mingle-cli-service daemon-reload, then start",
-      "or restart. start and restart print the console URL, including #token=.",
+      "or restart. mingle-cli-service update installs the latest published",
+      "mingle-cli package by running install.sh, which checks SHA256SUMS.",
+      "It does not download an earayu/Mingle archive. A user install under",
+      "~/.local does not use sudo. /usr/bin uses the .deb path and",
+      "/usr/local/bin stays an archive under /usr/local. A system update",
+      "uses sudo when this command is not already root, and it stops if",
+      "sudo cannot be used. It does not fall back to ~/.local. If this",
+      "packaging version is already the latest published release, update",
+      "leaves the files in place. After a newer package is installed it",
+      "runs daemon-reload and restart, which prints the console URL,",
+      "including #token=. It does not enable the unit. Releases through",
+      "v0.4.16-1 do not include update; use install.sh once to reach one",
+      "that does. start and restart print the console URL, including #token=.",
       "Data is stored in ~/.mingle (override with MINGLE_HOME).",
       "The official browser console is included. The desktop app is not.",
       "Without a display, run ./mingle-cli start --no-open and open the printed URL in a browser.",
@@ -202,6 +216,8 @@ async function buildDeb(common, debPath, arch) {
   await chmod(path.join(root, "usr", "bin", "mingle-cli"), 0o755);
   await copyFile(path.join(ROOT, "packaging", "mingle-cli-service.sh"), path.join(root, "usr", "bin", "mingle-cli-service"));
   await chmod(path.join(root, "usr", "bin", "mingle-cli-service"), 0o755);
+  await copyFile(path.join(ROOT, "install.sh"), path.join(lib, "install.sh"));
+  await chmod(path.join(lib, "install.sh"), 0o755);
 
   const debian = path.join(root, "DEBIAN");
   await mkdir(debian, { recursive: true });
@@ -309,6 +325,7 @@ async function assertDeb(debPath, arch) {
   for (const required of [
     "./usr/bin/mingle-cli",
     "./usr/bin/mingle-cli-service",
+    "./usr/lib/mingle-cli/install.sh",
     "./usr/lib/mingle-cli/runtime/node",
     "./usr/lib/mingle-cli/payload/dist/cli/main.js",
     "./usr/lib/mingle-cli/payload/dist/web/index.html",

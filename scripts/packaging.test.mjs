@@ -63,9 +63,9 @@ test("parses GNU sha256sum lines", () => {
 test("upstream pin describes the official release and this package revision", async () => {
   const upstream = await loadUpstream();
   assert.equal(upstream.version, "0.4.16");
-  assert.equal(upstream.revision, 1);
-  assert.equal(upstream.packagingVersion, "0.4.16-1");
-  assert.equal(upstream.tag, "v0.4.16-1");
+  assert.equal(upstream.revision, 2);
+  assert.equal(upstream.packagingVersion, "0.4.16-2");
+  assert.equal(upstream.tag, "v0.4.16-2");
   assert.equal(
     upstream.sumsUrl,
     "https://github.com/earayu/Mingle/releases/download/v0.4.16/SHA256SUMS",
@@ -95,6 +95,14 @@ test("package.json version matches the packaging version", async () => {
   const upstream = await loadUpstream();
   assert.equal(pkg.version, upstream.packagingVersion);
   assert.equal(`v${pkg.version}`, upstream.tag);
+});
+
+test("service helper packaging version matches upstream.json", async () => {
+  const source = await readFile(new URL("../packaging/mingle-cli-service.sh", import.meta.url), "utf8");
+  const upstream = await loadUpstream();
+  assert.match(source, new RegExp(`^PACKAGE_VERSION=${upstream.packagingVersion}$`, "m"));
+  assert.match(source, /^PACKAGE_VERSION=0\.4\.16-2$/m);
+  assert.equal(upstream.version, "0.4.16");
 });
 
 test("launcher script passes a shell syntax check", () => {

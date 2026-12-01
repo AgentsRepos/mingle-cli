@@ -10,18 +10,29 @@
 #   status   systemctl --user status, plus the console URL when it is up
 #   daemon-reload
 #            systemctl --user daemon-reload. Does not start or enable.
+#   update   install the latest published AgentsRepos/mingle-cli package
+#            through install.sh (SHA256SUMS), then daemon-reload and restart.
+#            Does not enable. Does not download earayu/Mingle.
 #
 # start、stop、restart、status、daemon-reload 在调用 systemctl --user 之前补齐空的
 # XDG_RUNTIME_DIR 与 DBUS_SESSION_BUS_ADDRESS。已经设置的值不覆盖。
 # 运行时目录或总线套接字不存在时只打印说明并退出，不执行 enable-linger，
 # 也不 enable 单元。start、stop、restart、status 不会自动 daemon-reload。
-# run 不改这两个变量，也不调用 systemctl：systemd 的 ExecStart 已带上环境。
+# update 在安装成功后会补齐用户总线、daemon-reload，再 restart。
+# 已经是最新已发布包装时不重装、不重启。run 不改这两个变量，也不调用 systemctl：
+# systemd 的 ExecStart 已带上环境。
 #
 # start leaves an already running user unit alone. restart waits until the
 # new process is listening and its admin token differs from the previous one.
 # The URL is read from $MINGLE_HOME/runtime.json, or ~/.mingle/runtime.json.
 # This helper does not run `mingle open` and does not enable the unit.
+#
+# PACKAGE_VERSION is this packaging revision (upstreamVersion-packagingRevision).
+# mingle-cli --version prints only the upstream version, so update does not use it.
 set -eu
+
+PACKAGE_VERSION=0.4.16-2
+INSTALLER_URL=https://raw.githubusercontent.com/AgentsRepos/mingle-cli/main/install.sh
 
 USER_UNIT=mingle-cli
 WAIT_SECONDS=90
@@ -44,10 +55,28 @@ upstream Mingle command, and it does not enable the unit.
             run systemctl --user daemon-reload so the user manager reloads
             unit files that changed on disk. This does not start, stop, or
             enable the unit.
+  update    install the latest published mingle-cli package from this
+            repository (AgentsRepos/mingle-cli) by running install.sh, which
+            checks that release's SHA256SUMS. This does not download an
+            earayu/Mingle archive and does not rebuild upstream source.
+            ~/.local/bin is updated with install.sh --user and does not use
+            sudo. /usr/bin uses install.sh --system (the .deb when it is
+            published). /usr/local/bin uses install.sh --system-local so the
+            archive stays under /usr/local and dpkg is not run. A system
+            update that is not already root runs sudo and says so. If sudo
+            is missing or fails, update stops and does not fall back to
+            ~/.local. If this packaging version is already the latest
+            published release, update says so and does not replace files or
+            restart. If this build is newer than the published release, it
+            does not downgrade. After a newer package is installed, update
+            runs daemon-reload and then restart. restart prints the console
+            URL, including #token=. update does not enable the unit.
   -h, --help
             show this help
 
 start, stop, restart, status, and daemon-reload call systemctl --user.
+update calls systemctl --user only after a newer package has been installed,
+and then only for daemon-reload and restart.
 If XDG_RUNTIME_DIR is unset or empty and /run/user/<uid> exists, it is set
 to that directory. If DBUS_SESSION_BUS_ADDRESS is unset or empty and
 $XDG_RUNTIME_DIR/bus is a socket, it is set to unix:path=$XDG_RUNTIME_DIR/bus.
@@ -57,7 +86,10 @@ sudo loginctl enable-linger "$USER"
 Do not run systemctl --user as root. The helper does not run enable-linger
 and does not enable the unit. run does not change those two variables.
 start, stop, restart, and status do not run daemon-reload. After a unit
-file changes on disk, run daemon-reload, then start or restart.
+file changes on disk, run daemon-reload, then start or restart. update is
+the command that does both after it installs a newer package.
+Releases through v0.4.16-1 do not include update. Until v0.4.16-2 is
+published, upgrade once with install.sh.
 EOF
 }
 
@@ -467,6 +499,312 @@ cmd_run() {
   exec "$launcher" start --no-open "$@"
 }
 
+# 测试把 MINGLE_CLI_SERVICE_INSTALL_ROOT 设成绝对路径，用来代替“脚本装在哪个 bin 目录”。
+# 这不是用户配置。相对路径直接拒绝。未设置时用脚本自身所在目录。
+installed_bin_dir() {
+  case ${MINGLE_CLI_SERVICE_INSTALL_ROOT:-} in
+    "")
+      resolve_self_dir
+      ;;
+    /*)
+      dir=$MINGLE_CLI_SERVICE_INSTALL_ROOT
+      while :; do
+        case $dir in
+          */) dir=${dir%/} ;;
+          *) break ;;
+        esac
+      done
+      [ -n "$dir" ] || {
+        echo "mingle-cli-service: MINGLE_CLI_SERVICE_INSTALL_ROOT is empty" >&2
+        exit 2
+      }
+      printf '%s\n' "$dir"
+      ;;
+    *)
+      echo "mingle-cli-service: MINGLE_CLI_SERVICE_INSTALL_ROOT must be an absolute path" >&2
+      exit 2
+      ;;
+  esac
+}
+
+classify_install() {
+  bin_dir=$(installed_bin_dir)
+  home=$(service_home 2>/dev/null || true)
+  case $home in
+    */) home=${home%/} ;;
+  esac
+  install_kind=unknown
+  install_flag=
+  case $bin_dir in
+    /usr/bin)
+      install_kind=system
+      install_flag=--system
+      ;;
+    /usr/local/bin)
+      install_kind=system
+      install_flag=--system-local
+      ;;
+    *)
+      if [ -n "$home" ] && [ "$bin_dir" = "$home/.local/bin" ]; then
+        install_kind=user
+        install_flag=--user
+      fi
+      ;;
+  esac
+}
+
+pkg_split() {
+  pkg_text=$1
+  case $pkg_text in
+    v*) pkg_text=${pkg_text#v} ;;
+  esac
+  case $pkg_text in
+    *.*.*-*) ;;
+    *) return 1 ;;
+  esac
+  pkg_rev=${pkg_text##*-}
+  pkg_base=${pkg_text%-*}
+  case $pkg_rev in
+    ""|*[!0-9]*) return 1 ;;
+  esac
+  case $pkg_base in
+    *.*.*) ;;
+    *) return 1 ;;
+  esac
+  pkg_major=${pkg_base%%.*}
+  pkg_rest=${pkg_base#*.}
+  pkg_minor=${pkg_rest%%.*}
+  pkg_patch=${pkg_rest#*.}
+  case $pkg_major in ""|*[!0-9]*) return 1 ;; esac
+  case $pkg_minor in ""|*[!0-9]*) return 1 ;; esac
+  case $pkg_patch in ""|*[!0-9]*|*.*) return 1 ;; esac
+}
+
+pkg_num() {
+  n=$1
+  while :; do
+    case $n in
+      0) break ;;
+      0*) n=${n#0} ;;
+      *) break ;;
+    esac
+  done
+  [ -n "$n" ] || n=0
+  printf '%s' "$n"
+}
+
+# stdout is newer, older, or same: how $1 compares with $2.
+# return 1 when either value is not <upstream>-<revision>.
+pkg_relation() {
+  pkg_split "$1" || return 1
+  a_major=$(pkg_num "$pkg_major")
+  a_minor=$(pkg_num "$pkg_minor")
+  a_patch=$(pkg_num "$pkg_patch")
+  a_rev=$(pkg_num "$pkg_rev")
+  pkg_split "$2" || return 1
+  b_major=$(pkg_num "$pkg_major")
+  b_minor=$(pkg_num "$pkg_minor")
+  b_patch=$(pkg_num "$pkg_patch")
+  b_rev=$(pkg_num "$pkg_rev")
+  if [ "$a_major" -ne "$b_major" ]; then
+    if [ "$a_major" -gt "$b_major" ]; then printf 'newer\n'; else printf 'older\n'; fi
+    return 0
+  fi
+  if [ "$a_minor" -ne "$b_minor" ]; then
+    if [ "$a_minor" -gt "$b_minor" ]; then printf 'newer\n'; else printf 'older\n'; fi
+    return 0
+  fi
+  if [ "$a_patch" -ne "$b_patch" ]; then
+    if [ "$a_patch" -gt "$b_patch" ]; then printf 'newer\n'; else printf 'older\n'; fi
+    return 0
+  fi
+  if [ "$a_rev" -ne "$b_rev" ]; then
+    if [ "$a_rev" -gt "$b_rev" ]; then printf 'newer\n'; else printf 'older\n'; fi
+    return 0
+  fi
+  printf 'same\n'
+}
+
+resolve_installer() {
+  if [ -n "${MINGLE_CLI_INSTALL_SH:-}" ]; then
+    case $MINGLE_CLI_INSTALL_SH in
+      /*)
+        if [ ! -f "$MINGLE_CLI_INSTALL_SH" ]; then
+          echo "mingle-cli-service: MINGLE_CLI_INSTALL_SH not found: $MINGLE_CLI_INSTALL_SH" >&2
+          exit 1
+        fi
+        printf '%s\n' "$MINGLE_CLI_INSTALL_SH"
+        return 0
+        ;;
+      *)
+        echo "mingle-cli-service: MINGLE_CLI_INSTALL_SH must be an absolute path" >&2
+        exit 2
+        ;;
+    esac
+  fi
+  self=$(resolve_self_dir)
+  if [ -f "$self/install.sh" ]; then
+    printf '%s\n' "$self/install.sh"
+    return 0
+  fi
+  case $self in
+    */bin)
+      bundled=${self%/bin}/lib/mingle-cli/install.sh
+      if [ -f "$bundled" ]; then
+        printf '%s\n' "$bundled"
+        return 0
+      fi
+      ;;
+  esac
+  command -v curl >/dev/null 2>&1 || {
+    echo "mingle-cli-service: install.sh is not bundled with this copy, and curl is not available to fetch it." >&2
+    exit 1
+  }
+  install_tmp=$(mktemp)
+  printf '%s\n' "mingle-cli-service: this copy does not include install.sh. Fetching ${INSTALLER_URL}." >&2
+  printf '%s\n' "mingle-cli-service: that is the same installer as the documented one-line install. Package files are still checked with the release SHA256SUMS." >&2
+  curl -fsSL -o "$install_tmp" "$INSTALLER_URL" || {
+    echo "mingle-cli-service: could not download install.sh" >&2
+    exit 1
+  }
+  first=$(sed -n '1p' "$install_tmp" || true)
+  case $first in
+    "#!"*) ;;
+    *)
+      echo "mingle-cli-service: downloaded install.sh does not start with a shell shebang" >&2
+      exit 1
+      ;;
+  esac
+  if ! grep -q 'SHA256SUMS' "$install_tmp"; then
+    echo "mingle-cli-service: downloaded install.sh does not verify SHA256SUMS" >&2
+    exit 1
+  fi
+  printf '%s\n' "$install_tmp"
+}
+
+run_installer() {
+  if [ "$install_kind" = user ]; then
+    home=$(service_home) || {
+      echo "mingle-cli-service: HOME is not set, so the user-prefix install was not changed" >&2
+      exit 1
+    }
+    case $home in
+      */) home=${home%/} ;;
+    esac
+    printf '%s\n' "mingle-cli-service: updating the user install under ${home}/.local"
+    printf '%s\n' "mingle-cli-service: running install.sh --user. sudo is not used."
+    env -u MINGLE_CLI_DOWNLOAD sh "$installer" --user
+    return 0
+  fi
+  printf '%s\n' "mingle-cli-service: updating the system install at ${bin_dir}."
+  if [ "$install_flag" = --system-local ]; then
+    printf '%s\n' "mingle-cli-service: install.sh --system-local checks SHA256SUMS and unpacks the archive under /usr/local. dpkg is not used, so a second copy is not added in /usr."
+  else
+    printf '%s\n' "mingle-cli-service: install.sh --system checks SHA256SUMS, then installs the .deb with dpkg when that package is listed and dpkg is available. Otherwise it unpacks the archive under /usr/local."
+  fi
+  printf '%s\n' "mingle-cli-service: the systemd unit is not enabled."
+  if [ "$(id -u)" -eq 0 ]; then
+    env -u MINGLE_CLI_DOWNLOAD sh "$installer" "$install_flag"
+    return 0
+  fi
+  if ! command -v sudo >/dev/null 2>&1; then
+    cat >&2 <<EOF
+mingle-cli-service: sudo is required to update the system install and was not found.
+mingle-cli-service: the install was not changed. A user-prefix copy was not created.
+mingle-cli-service: re-run as root: sh ${installer} ${install_flag}
+EOF
+    exit 1
+  fi
+  printf '%s\n' "mingle-cli-service: requesting sudo to run install.sh ${install_flag}. A password prompt is expected when this account has no cached sudo credential."
+  if ! sudo -- env -u MINGLE_CLI_DOWNLOAD sh "$installer" "$install_flag"; then
+    cat >&2 <<EOF
+mingle-cli-service: sudo install.sh ${install_flag} failed.
+mingle-cli-service: the system install was not changed. A user-prefix install was not used instead.
+EOF
+    exit 1
+  fi
+}
+
+cmd_update() {
+  install_tmp=
+  trap 'if [ -n "${install_tmp:-}" ]; then rm -f "$install_tmp"; fi' EXIT
+  classify_install
+  if [ "$install_kind" = unknown ]; then
+    cat >&2 <<'EOF'
+mingle-cli-service: this copy is not a user install ($HOME/.local/bin) or a system install (/usr/bin or /usr/local/bin).
+mingle-cli-service: not installing another copy, and not modifying this directory.
+mingle-cli-service: an unpacked archive is not upgraded in place. Install the latest published mingle-cli package with install.sh.
+EOF
+    exit 1
+  fi
+  installer=$(resolve_installer)
+  published_text=$(sh "$installer" --print-latest) || {
+    echo "mingle-cli-service: could not read the latest published mingle-cli release" >&2
+    exit 1
+  }
+  published=$(trim "$published_text")
+  case $published in
+    *'
+'*)
+      echo "mingle-cli-service: unexpected release tag: ${published}" >&2
+      exit 1
+      ;;
+  esac
+  case $published in
+    v[0-9]*|[0-9]*) ;;
+    *)
+      echo "mingle-cli-service: unexpected release tag: ${published}" >&2
+      exit 1
+      ;;
+  esac
+  relation=$(pkg_relation "$PACKAGE_VERSION" "$published") || {
+    echo "mingle-cli-service: cannot compare installed ${PACKAGE_VERSION} with published tag ${published}" >&2
+    echo "mingle-cli-service: not changing the install. The published tag is not a packaging version, so update will not guess. Run install.sh yourself to reinstall; that replaces this install with whatever release install.sh selects." >&2
+    exit 1
+  }
+  case $relation in
+    same)
+      cat <<EOF
+mingle-cli-service: already at the latest published mingle-cli release ${published}.
+mingle-cli-service: installed packaging version is ${PACKAGE_VERSION}. Leaving the current files in place.
+mingle-cli-service: not reinstalling, and not restarting. mingle-cli --version only prints the upstream version, so it is not used for this check.
+EOF
+      return 0
+      ;;
+    newer)
+      cat <<EOF
+mingle-cli-service: this install is mingle-cli ${PACKAGE_VERSION}, which is newer than the latest published release ${published}.
+mingle-cli-service: not downgrading, and not restarting.
+mingle-cli-service: reinstalling the published release would replace this newer packaging with the older published package. That is why it was skipped.
+mingle-cli-service: this compares packaging versions of AgentsRepos/mingle-cli. It does not download earayu/Mingle.
+EOF
+      return 0
+      ;;
+    older) ;;
+    *)
+      echo "mingle-cli-service: cannot compare installed ${PACKAGE_VERSION} with published tag ${published}" >&2
+      exit 1
+      ;;
+  esac
+
+  printf '%s\n' "mingle-cli-service: installed packaging version is ${PACKAGE_VERSION}; latest published release is ${published}."
+  printf '%s\n' "mingle-cli-service: this updates the AgentsRepos/mingle-cli package. It does not download an earayu/Mingle archive and does not rebuild upstream source."
+  run_installer
+  printf '%s\n' "mingle-cli-service: package install succeeded. Reloading the user manager, then restarting the user unit."
+  printf '%s\n' "mingle-cli-service: this does not enable the unit."
+  if [ "$(id -u)" -eq 0 ]; then
+    cat >&2 <<'EOF'
+mingle-cli-service: the package update finished, but this shell is root.
+mingle-cli-service: the user unit was not reloaded or restarted. Run these as the account that owns it:
+  mingle-cli-service daemon-reload
+  mingle-cli-service restart
+EOF
+    exit 1
+  fi
+  user_systemctl daemon-reload
+  cmd_restart
+}
+
 main() {
   cmd=${1:-}
   case $cmd in
@@ -514,6 +852,10 @@ main() {
     daemon-reload)
       require_no_args "$@"
       user_systemctl daemon-reload
+      ;;
+    update)
+      require_no_args "$@"
+      cmd_update
       ;;
     *)
       echo "mingle-cli-service: unknown command: $cmd" >&2
