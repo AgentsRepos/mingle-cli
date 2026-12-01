@@ -53,6 +53,12 @@ test("release notes include Chinese text and the online installer", async () => 
   assert.match(stdout, /XDG_RUNTIME_DIR/);
   assert.match(stdout, /DBUS_SESSION_BUS_ADDRESS/);
   assert.match(stdout, /#token=/);
+  assert.match(stdout, /mingle-cli-service update/);
+  assert.match(stdout, /SHA256SUMS/);
+  assert.match(stdout, /does not download an earayu\/Mingle archive/);
+  assert.match(stdout, /不会下载 earayu\/Mingle 的安装包/);
+  assert.match(stdout, /v0\.4\.16-1 do not include `update`/);
+  assert.match(stdout, /到 v0\.4\.16-1 为止的已发布包装没有 `update`/);
   assert.match(stdout, /not an official Mingle command/);
   assert.match(stdout, /不是官方 Mingle 的命令/);
 });

@@ -43,7 +43,7 @@
 curl -fsSL https://raw.githubusercontent.com/AgentsRepos/mingle-cli/main/install.sh | sh
 ```
 
-在 Debian 或 Ubuntu 上用 root 运行。最新正式版的 `SHA256SUMS` 包含 `.tar.gz` 和 `.deb`，所以上面这条 `sudo` 命令会用 `dpkg` 安装 `.deb`，命令是 `mingle-cli`。软件包同时安装 `/usr/bin/mingle-cli-service`。用户单元和系统单元调用 `mingle-cli-service run`。在你自己的会话里，`mingle-cli-service start`、`stop`、`restart`、`status` 和 `daemon-reload` 管理用户单元。`XDG_RUNTIME_DIR` 或 `DBUS_SESSION_BUS_ADDRESS` 为空时，只要 `/run/user/$(id -u)` 和其中的 `bus` 套接字存在，这几条命令会补上缺失的变量。软件包的 postinst 只会重新加载 systemd，不会启用或启动服务。细节见 [systemd](#systemd)。
+在 Debian 或 Ubuntu 上用 root 运行。最新正式版的 `SHA256SUMS` 包含 `.tar.gz` 和 `.deb`，所以上面这条 `sudo` 命令会用 `dpkg` 安装 `.deb`，命令是 `mingle-cli`。软件包同时安装 `/usr/bin/mingle-cli-service`。用户单元和系统单元调用 `mingle-cli-service run`。在你自己的会话里，`mingle-cli-service start`、`stop`、`restart`、`status`、`daemon-reload` 和 `update` 管理用户单元。`update` 的说明见 [更新](#更新)。`XDG_RUNTIME_DIR` 或 `DBUS_SESSION_BUS_ADDRESS` 为空时，只要 `/run/user/$(id -u)` 和其中的 `bus` 套接字存在，这几条命令会补上缺失的变量。软件包的 postinst 只会重新加载 systemd，不会启用或启动服务。细节见 [systemd](#systemd)。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/AgentsRepos/mingle-cli/main/install.sh | sudo sh
@@ -58,6 +58,31 @@ curl -fsSL https://raw.githubusercontent.com/AgentsRepos/mingle-cli/main/install
 ```
 
 `MINGLE_CLI_DOWNLOAD=1 ./install.sh` 的效果相同。它不会下载或改写 `install.sh`。之后在这个目录里执行 `./install.sh` 或 `sudo ./install.sh`，就会复用已经保存的文件。
+
+### 更新
+
+这台机器上的包装已经带有 `update`（包装版本 `0.4.16-2` 或更新）之后，执行：
+
+```sh
+mingle-cli-service update
+```
+
+`update` 安装的是**本仓库** AgentsRepos/mingle-cli 已发布的最新正式版。它运行 `install.sh`，由 `install.sh` 下载该 Release 并用 `SHA256SUMS` 校验。它不会下载 earayu/Mingle 的安装包，也不会在这台机器上现场重打包上游源码。
+
+命令看的是当前正在运行的这个 helper：
+
+- `~/.local/bin` 是用户前缀安装。`update` 执行 `install.sh --user`，不用 sudo，即使免密 sudo 可用也不会用。
+- `/usr/bin` 是 `.deb`。`update` 执行 `install.sh --system`。`SHA256SUMS` 列出 `.deb` 时用 `dpkg` 安装。当前不是 root 时，会先说明再执行 `sudo`，因此可能出现密码提示。
+- `/usr/local/bin` 是 root 解压的压缩包。`update` 执行 `install.sh --system-local`，把校验过的压缩包解到 `/usr/local`，不运行 `dpkg`。改用 `.deb` 会把新文件装进 `/usr`，旧的 `/usr/local` 文件还在，而 `PATH` 通常会先找到 `/usr/local/bin`。沿用原来的前缀，是为了不留下第二份安装。
+- 只是解压开的目录，或其他路径，保持不动。`update` 不会另外装一份。请改用 `install.sh` 安装。
+
+系统安装时如果没有 sudo，或者 sudo 失败，命令会报错退出。它不会悄悄改成 `~/.local`。
+
+`mingle-cli --version` 打印的是上游版本（当前锁定为 `0.4.16`），不是打包修订号。`update` 用写在 `mingle-cli-service` 里的包装版本，和本仓库最新已发布标签比较。两者相同就明确说明，不替换文件，也不重启服务。如果当前构建比已发布的 Release 更新，则不会降级。重装已发布的 Release 会把较新的包装换成那个较旧的包，所以这里不重装。
+
+装上更新的包装之后，`update` 会像 `daemon-reload` 一样补齐用户总线，执行 `systemctl --user daemon-reload`，再 `restart`。`restart` 在当前终端打印带 `#token=` 的控制台 URL。`update` 不会 enable 单元。`start`、`stop`、`restart` 和 `status` 仍然不会执行 `daemon-reload`。`mingle-cli@alice` 这样的系统模板实例不会被重启；需要的话自己用 `sudo systemctl` 重新加载并重启。
+
+已发布的 `v0.4.16-1` 及更早版本没有 `update`。在 `v0.4.16-2` 发布之前，这些安装里没有这条命令。请先用本节上面的 `install.sh` 升级一次。这一次安装才会带上 `update`。
 
 ### 自行下载 Release 文件
 
@@ -219,9 +244,10 @@ mingle-cli-service start
 mingle-cli-service stop
 mingle-cli-service restart
 mingle-cli-service status
+mingle-cli-service update
 ```
 
-`daemon-reload` 执行 `systemctl --user daemon-reload`，让用户管理器重新读取磁盘上改过的单元文件。它不会启动、停止或 enable 单元。`start` 会启动用户单元。单元已经在跑时，它不会重启那个进程。它会等到进程开始听端口，然后在当前终端打印带 `#token=` 的控制台 URL。如果启动前就已经在跑，打印的是当前这条 URL。`restart` 会重启单元，等到新进程开始听端口后，打印新的 URL。这一行里的 token 是新进程生成的。`stop` 停止用户单元。`status` 显示 `systemctl --user status`；控制台已经在听端口时，同样带上这条 URL。`start`、`stop`、`restart` 和 `status` 不会改动已经加载的单元定义。
+`daemon-reload` 执行 `systemctl --user daemon-reload`，让用户管理器重新读取磁盘上改过的单元文件。它不会启动、停止或 enable 单元。`start` 会启动用户单元。单元已经在跑时，它不会重启那个进程。它会等到进程开始听端口，然后在当前终端打印带 `#token=` 的控制台 URL。如果启动前就已经在跑，打印的是当前这条 URL。`restart` 会重启单元，等到新进程开始听端口后，打印新的 URL。这一行里的 token 是新进程生成的。`stop` 停止用户单元。`status` 显示 `systemctl --user status`；控制台已经在听端口时，同样带上这条 URL。`start`、`stop`、`restart` 和 `status` 不会改动已经加载的单元定义。`update` 会安装更新的已发布包装，然后执行 `daemon-reload` 和 `restart`。见 [更新](#更新)。它不会 enable 单元，另外那四条命令仍然不会执行 `daemon-reload`。
 
 这些命令不会 enable 单元。它们不会运行 `mingle open`，因此不需要显示器。URL 来自 `~/.mingle/runtime.json`；设置了 `MINGLE_HOME` 时则来自 `$MINGLE_HOME/runtime.json`。只有该端口已经接受连接时才会打印。服务也要使用这个目录时，请在 unit drop-in 里同样设置 `MINGLE_HOME`。
 
@@ -259,7 +285,7 @@ systemctl --user disable --now mingle-cli
 
 [earayu/Mingle](https://github.com/earayu/Mingle) 是上游项目。它的 Linux 发行物是一个桌面应用，里面同时带有这个 Node CLI。`mingle-cli` 包装的是已经发布的那个 CLI。它不 fork Mingle 的源代码，也不另写一套 agent 实现。
 
-构建时锁定的版本写在 [`upstream.json`](upstream.json)。`upstreamVersion` 是不带 `v` 的官方 release 标签。`packagingRevision` 是本仓库对那一次官方发布的打包修订号。新的上游版本从打包修订号 `1` 开始。当前锁定的是上游 `0.4.16`、打包修订号 `1`，因此软件包版本是 `0.4.16-1`，发行标签是 `v0.4.16-1`。`mingle-cli-service` 的行为保持不变，其中包括来自 PR #16 的 `daemon-reload`。该命令与 `start`、`stop`、`restart`、`status` 走同一条用户总线路径：在调用 `systemctl --user daemon-reload` 之前，若 `XDG_RUNTIME_DIR` 与 `DBUS_SESSION_BUS_ADDRESS` 未设置且用户管理器已在运行，助手会补上这两个变量。`daemon-reload` 只重新加载单元文件，不会启动、停止或 enable 单元。`start`、`stop`、`restart` 和 `status` 仍然不会调用 `daemon-reload`。它不是官方 Mingle。
+构建时锁定的版本写在 [`upstream.json`](upstream.json)。`upstreamVersion` 是不带 `v` 的官方 release 标签。`packagingRevision` 是本仓库对那一次官方发布的打包修订号。新的上游版本从打包修订号 `1` 开始。当前锁定的是上游 `0.4.16`、打包修订号 `2`，因此软件包版本是 `0.4.16-2`，发行标签是 `v0.4.16-2`。官方上游仍是 `0.4.16`。这一修订新增 `mingle-cli-service update`：它通过 `install.sh` 和 `SHA256SUMS` 安装本仓库已发布的最新包装，不会下载 earayu/Mingle 的安装包。来自 PR #16 的 `daemon-reload` 保持不变。该命令与 `start`、`stop`、`restart`、`status` 走同一条用户总线路径：在调用 `systemctl --user daemon-reload` 之前，若 `XDG_RUNTIME_DIR` 与 `DBUS_SESSION_BUS_ADDRESS` 未设置且用户管理器已在运行，助手会补上这两个变量。`daemon-reload` 只重新加载单元文件，不会启动、停止或 enable 单元。`start`、`stop`、`restart` 和 `status` 仍然不会调用 `daemon-reload`。`update` 只在装上更新的包装之后才执行 `daemon-reload` 和 `restart`，并且不会 enable 单元。它不是官方 Mingle。
 
 ## 仓库中不存放上游源代码
 
@@ -283,10 +309,10 @@ npm run build:all
 产物：
 
 ```text
-dist/mingle-cli-0.4.16-1-linux-amd64.tar.gz
-dist/mingle-cli_0.4.16-1_amd64.deb
-dist/mingle-cli-0.4.16-1-linux-arm64.tar.gz
-dist/mingle-cli_0.4.16-1_arm64.deb
+dist/mingle-cli-0.4.16-2-linux-amd64.tar.gz
+dist/mingle-cli_0.4.16-2_amd64.deb
+dist/mingle-cli-0.4.16-2-linux-arm64.tar.gz
+dist/mingle-cli_0.4.16-2_arm64.deb
 dist/SHA256SUMS
 ```
 
@@ -299,8 +325,8 @@ GitHub Actions 只有在该工作流已经位于默认分支、并且推送了�
 3. 在那个 `main` 提交上，为打包版本打标签（`upstreamVersion` + `-` + `packagingRevision`）：
 
    ```sh
-   git tag v0.4.16-1
-   git push origin v0.4.16-1
+   git tag v0.4.16-2
+   git push origin v0.4.16-2
    ```
 
 4. **Release** 工作流会构建 linux-amd64 和 linux-arm64，运行无界面冒烟测试，并为该标签创建 GitHub Release。它会上传两份压缩包、两个 `.deb` 和 `SHA256SUMS`。

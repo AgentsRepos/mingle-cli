@@ -9,9 +9,14 @@
 # The current directory is scanned first. A package that matches SHA256SUMS
 # is installed without downloading it again. --download saves SHA256SUMS and
 # this machine's packages only. It does not write install.sh.
-# A Debian/Ubuntu machine with root installs the .deb. Otherwise the .tar.gz
-# is unpacked under /usr/local (when already root) or ~/.local. The systemd
-# unit is never enabled or started.
+# With no --user or --system flag, a Debian/Ubuntu machine with root or
+# passwordless sudo installs the .deb. Otherwise the .tar.gz is unpacked
+# under /usr/local (when already root) or ~/.local.
+# --user always uses ~/.local and never sudo. --system and --system-local
+# must already be root: --system prefers the .deb, --system-local always
+# unpacks under /usr/local. The systemd unit is never enabled or started.
+# MINGLE_CLI_SYSTEM_PREFIX is an absolute-path test hook for that /usr/local
+# destination. It is not a user setting. A relative value is ignored.
 set -eu
 
 REPO="AgentsRepos/mingle-cli"
@@ -199,29 +204,77 @@ save_asset() {
 
 parse_args() {
   download_only=0
+  print_latest=0
+  install_mode=auto
   if [ "${MINGLE_CLI_DOWNLOAD:-}" = "1" ]; then
     download_only=1
   fi
   for arg in "$@"; do
     case "$arg" in
       --download) download_only=1 ;;
+      --print-latest) print_latest=1 ;;
+      --user|--system|--system-local)
+        if [ "$install_mode" != auto ]; then
+          die "pass only one of --user, --system, and --system-local"
+        fi
+        install_mode=${arg#--}
+        ;;
       -h|--help)
         cat <<EOF
-Usage: install.sh [--download]
+Usage: install.sh [--download | --user | --system | --system-local | --print-latest]
 
 Install the latest stable mingle-cli release for Linux amd64 or arm64.
 Files already in the current directory are used when they match SHA256SUMS.
+This installs a release of AgentsRepos/mingle-cli. It does not download an
+earayu/Mingle archive and it does not rebuild upstream source.
 
   --download    save SHA256SUMS and this machine's .deb and .tar.gz here
   MINGLE_CLI_DOWNLOAD=1   same as --download
+  --user        install the .tar.gz under ~/.local and do not use sudo
+  --system      install system-wide as root. Use the .deb when SHA256SUMS
+                lists it and dpkg is available; otherwise unpack under
+                /usr/local. Refuses to run when not root.
+  --system-local
+                install the .tar.gz under /usr/local as root, even when a
+                .deb is published. Refuses to run when not root.
+  --print-latest
+                print the latest stable release tag and do not install
 
-This is not an official Mingle installer. It does not enable systemd.
+With no --user or --system flag, root or passwordless sudo installs
+system-wide and any other account gets ~/.local. The systemd unit is not
+enabled or started.
+
+This is not an official Mingle installer.
 EOF
         exit 0
         ;;
       *) die "unknown argument: ${arg}" ;;
     esac
   done
+  if [ "$print_latest" -eq 1 ]; then
+    if [ "$download_only" -eq 1 ] || [ "$install_mode" != auto ]; then
+      die "--print-latest only prints the release tag"
+    fi
+  fi
+}
+
+system_prefix() {
+  case ${MINGLE_CLI_SYSTEM_PREFIX:-} in
+    /*)
+      prefix=$MINGLE_CLI_SYSTEM_PREFIX
+      while :; do
+        case $prefix in
+          */) prefix=${prefix%/} ;;
+          *) break ;;
+        esac
+      done
+      [ -n "$prefix" ] || die "MINGLE_CLI_SYSTEM_PREFIX is empty"
+      printf '%s\n' "$prefix"
+      ;;
+    *)
+      printf '%s\n' /usr/local
+      ;;
+  esac
 }
 
 install_deb() {
@@ -267,6 +320,10 @@ install_tree() {
   if [ -e "$top/mingle-cli-service" ]; then
     run_as_owner cp -a "$top/mingle-cli-service" "${bindir}/mingle-cli-service"
   fi
+  if [ -f "$top/install.sh" ]; then
+    run_as_owner cp -a "$top/install.sh" "${lib}/install.sh"
+    run_as_owner chmod 755 "${lib}/install.sh"
+  fi
   run_as_owner chmod 755 "${bindir}/mingle-cli" "${lib}/runtime/node"
   if [ -e "${bindir}/mingle-cli-service" ]; then
     run_as_owner chmod 755 "${bindir}/mingle-cli-service"
@@ -282,9 +339,18 @@ install_tree() {
 
 main() {
   parse_args "$@"
+  if [ "$install_mode" = system ] || [ "$install_mode" = system-local ]; then
+    if [ "$(id -u)" -ne 0 ]; then
+      die "system install requires root. Re-run: sudo sh $0 --${install_mode}"
+    fi
+  fi
   detect_platform
   need curl
   fetch_latest
+  if [ "$print_latest" -eq 1 ]; then
+    printf '%s\n' "$tag"
+    return 0
+  fi
   printf 'mingle-cli install: latest stable release is %s (%s)\n' "$tag" "$arch"
 
   tmp=$(mktemp -d)
@@ -306,25 +372,51 @@ main() {
     return 0
   fi
 
-  if can_system_install && command -v dpkg >/dev/null 2>&1 && checksum_of "$deb_name" "$sums" >/dev/null 2>&1; then
+  want_system=0
+  want_deb=0
+  case "$install_mode" in
+    system)
+      want_system=1
+      want_deb=1
+      ;;
+    system-local)
+      want_system=1
+      want_deb=0
+      ;;
+    user)
+      want_system=0
+      want_deb=0
+      ;;
+    auto)
+      if can_system_install; then
+        want_system=1
+        want_deb=1
+      fi
+      ;;
+  esac
+
+  if [ "$want_deb" -eq 1 ] && command -v dpkg >/dev/null 2>&1 && checksum_of "$deb_name" "$sums" >/dev/null 2>&1; then
     take_file "$deb_name" "$(require_asset "$deb_name")"
     install_deb "$payload"
     return 0
   fi
 
-  if can_system_install && command -v dpkg >/dev/null 2>&1; then
+  if [ "$want_deb" -eq 1 ] && command -v dpkg >/dev/null 2>&1; then
     printf 'mingle-cli install: %s is not listed in this release SHA256SUMS, so the checked archive will be installed instead\n' "$deb_name" >&2
   fi
 
   take_file "$tar_name" "$(require_asset "$tar_name")"
 
-  if can_system_install; then
+  if [ "$want_system" -eq 1 ]; then
     use_root=1
-    install_tree "$payload" /usr/local
-    if command -v dpkg >/dev/null 2>&1; then
-      printf 'mingle-cli install: archive installed under /usr/local because the .deb has no published checksum\n'
+    prefix=$(system_prefix)
+    install_tree "$payload" "$prefix"
+    if [ "$install_mode" = system-local ]; then
+      printf 'mingle-cli install: archive installed under %s (--system-local does not use dpkg)\n' "$prefix"
+    elif command -v dpkg >/dev/null 2>&1; then
+      printf 'mingle-cli install: archive installed under %s because the .deb has no published checksum\n' "$prefix"
     else
-      printf 'mingle-cli install: dpkg is not available, so the archive was installed under /usr/local\n'
+      printf 'mingle-cli install: dpkg is not available, so the archive was installed under %s\n' "$prefix"
     fi
     return 0
   fi
@@ -333,8 +425,12 @@ main() {
   use_root=0
   home_prefix=${HOME}/.local
   install_tree "$payload" "$home_prefix"
-  printf 'mingle-cli install: no passwordless root access, so the .deb was not installed\n'
-  printf 'mingle-cli install: a system-wide install needs: curl -fsSL %s | sudo sh\n' "$INSTALL_URL"
+  if [ "$install_mode" = user ]; then
+    printf 'mingle-cli install: user-prefix install requested; sudo was not used\n'
+  else
+    printf 'mingle-cli install: no passwordless root access, so the .deb was not installed\n'
+    printf 'mingle-cli install: a system-wide install needs: curl -fsSL %s | sudo sh\n' "$INSTALL_URL"
+  fi
   case ":${PATH}:" in
     *":${home_prefix}/bin:"*) ;;
     *)

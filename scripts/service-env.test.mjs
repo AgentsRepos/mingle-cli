@@ -385,9 +385,13 @@ test("status includes the console URL only while the user unit is active", async
 test("help lists the user-unit commands and rejects unknown commands", () => {
   const help = run(["--help"], { PATH: "/usr/bin:/bin", LANG: "C" });
   assert.equal(help.status, 0, help.stderr);
-  for (const word of ["run", "env", "start", "stop", "restart", "status", "daemon-reload"]) {
+  for (const word of ["run", "env", "start", "stop", "restart", "status", "daemon-reload", "update"]) {
     assert.match(help.stdout, new RegExp(`\\b${word}\\b`));
   }
+  assert.match(help.stdout, /SHA256SUMS/);
+  assert.match(help.stdout, /earayu\/Mingle/);
+  assert.match(help.stdout, /runs daemon-reload and then restart/);
+  assert.match(help.stdout, /do not run daemon-reload/i);
   assert.match(help.stdout, /systemctl --user daemon-reload/);
   assert.match(help.stdout, /do not run daemon-reload/i);
   const unknown = run(["frob"], { PATH: "/usr/bin:/bin", LANG: "C" });
@@ -951,8 +955,470 @@ test("readmes document the user-bus fill-in and leave the one-line install unpin
     assert.match(text, /do not call `daemon-reload`|不会调用 `daemon-reload`/);
     assert.match(text, /does not enable the unit|不会 enable 单元/);
     assert.match(text, /curl -fsSL https:\/\/raw\.githubusercontent\.com\/AgentsRepos\/mingle-cli\/main\/install\.sh \| sh/);
+    assert.match(text, /mingle-cli-service update/);
+    assert.match(text, /0\.4\.16-2/);
+    assert.match(text, /v0\.4\.16-1/);
+    assert.match(text, /SHA256SUMS/);
     assert.equal(text.includes("install.sh@v"), false);
     assert.equal(text.includes("raw.githubusercontent.com/AgentsRepos/mingle-cli/v0.4.11"), false);
+    assert.equal(text.includes("Homepage: https://mingle.build"), false);
+  }
+});
+
+function installerBody() {
+  return `#!/bin/sh
+# The real installer checks SHA256SUMS. This stand-in only records the flag.
+printf '%s\\n' "$*" >> "$INSTALL_LOG"
+case "$1" in
+  --print-latest)
+    printf '%s\\n' "$FAKE_TAG"
+    exit 0
+    ;;
+  --user|--system|--system-local)
+    exit 0
+    ;;
+  *)
+    printf 'unexpected installer %s\\n' "$*" >&2
+    exit 99
+    ;;
+esac
+`;
+}
+
+function sudoBody() {
+  return `#!/bin/sh
+printf '%s\\n' "$*" >> "$SUDO_LOG"
+if [ "\${FAIL_SUDO:-}" = 1 ]; then
+  exit 1
+fi
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --) shift; break ;;
+    *) shift ;;
+  esac
+done
+"$@"
+`;
+}
+
+function idBody(uid) {
+  return `#!/bin/sh
+if [ "$1" = "-u" ]; then
+  printf '%s\\n' ${uid}
+  exit 0
+fi
+exec /usr/bin/id "$@"
+`;
+}
+
+function restartHook() {
+  return `#!/bin/sh
+setsid sh -c 'sleep 0.35; printf "%s\\n" "$PAYLOAD" > "$RUNTIME"' </dev/null >/dev/null 2>&1 &
+exit 0
+`;
+}
+
+async function updateFixture(label) {
+  const root = await mkdtemp(path.join(tmpdir(), `mingle-svc-${label}-`));
+  const bin = path.join(root, "bin");
+  const state = path.join(root, "state");
+  const home = path.join(root, "home");
+  const data = path.join(root, "data");
+  await mkdir(state, { recursive: true });
+  await mkdir(home, { recursive: true });
+  await mkdir(data, { recursive: true });
+  await fakeSystemctl(bin, state);
+  await writeExec(path.join(bin, "sudo"), sudoBody());
+  await writeExec(path.join(root, "install.sh"), installerBody());
+  const installLog = path.join(state, "install.log");
+  const sudoLog = path.join(state, "sudo.log");
+  await writeFile(installLog, "");
+  await writeFile(sudoLog, "");
+  return { root, bin, state, home, data, installLog, sudoLog, installer: path.join(root, "install.sh") };
+}
+
+test("update reports the current published release and does not reinstall", async () => {
+  const fix = await updateFixture("current");
+  try {
+    const result = run(["update"], {
+      HOME: fix.home,
+      PATH: `${fix.bin}:/usr/bin:/bin`,
+      STATE: fix.state,
+      LANG: "C",
+      MINGLE_CLI_SERVICE_INSTALL_ROOT: path.join(fix.home, ".local/bin"),
+      MINGLE_CLI_INSTALL_SH: fix.installer,
+      INSTALL_LOG: fix.installLog,
+      SUDO_LOG: fix.sudoLog,
+      FAKE_TAG: "v0.4.16-2",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /already at the latest published mingle-cli release v0\.4\.16-2/);
+    assert.match(result.stdout, /not reinstalling, and not restarting/);
+    assert.equal(result.stdout.includes("console:"), false);
+    assert.equal(await readFile(fix.installLog, "utf8"), "--print-latest\n");
+    assert.equal(await readFile(fix.sudoLog, "utf8"), "");
+    assert.equal(await readLog(fix.state), "");
+  } finally {
+    await rm(fix.root, { recursive: true, force: true });
+  }
+});
+
+test("update does not downgrade when the published release is older", async () => {
+  const fix = await updateFixture("older");
+  try {
+    const result = run(["update"], {
+      HOME: fix.home,
+      PATH: `${fix.bin}:/usr/bin:/bin`,
+      STATE: fix.state,
+      LANG: "C",
+      MINGLE_CLI_SERVICE_INSTALL_ROOT: path.join(fix.home, ".local/bin"),
+      MINGLE_CLI_INSTALL_SH: fix.installer,
+      INSTALL_LOG: fix.installLog,
+      SUDO_LOG: fix.sudoLog,
+      FAKE_TAG: "v0.4.9-9",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /newer than the latest published release v0\.4\.9-9/);
+    assert.match(result.stdout, /not downgrading/);
+    assert.match(result.stdout, /older published package/);
+    assert.equal(await readFile(fix.installLog, "utf8"), "--print-latest\n");
+    assert.equal(await readLog(fix.state), "");
+  } finally {
+    await rm(fix.root, { recursive: true, force: true });
+  }
+});
+
+test("update installs a newer user-prefix release without sudo and prints the console URL", async () => {
+  const fix = await updateFixture("user");
+  const servers = [];
+  try {
+    const runtimeDir = path.join(fix.root, "run");
+    const runtime = path.join(fix.data, "runtime.json");
+    await mkdir(runtimeDir, { recursive: true });
+    servers.push(await listenSocket(path.join(runtimeDir, "bus")));
+    const oldServer = await listen();
+    const fresh = await listen();
+    servers.push(oldServer.server, fresh.server);
+    await writeFile(runtime, runtimeJson(oldServer.port, "tokOLD"));
+    await writeFile(path.join(fix.state, "active"), "");
+    await writeExec(path.join(fix.state, "on-restart"), restartHook());
+    const result = run(["update"], {
+      HOME: fix.home,
+      MINGLE_HOME: fix.data,
+      PATH: `${fix.bin}:/usr/bin:/bin`,
+      STATE: fix.state,
+      LANG: "C",
+      MINGLE_CLI_SERVICE_INSTALL_ROOT: path.join(fix.home, ".local/bin"),
+      MINGLE_CLI_SERVICE_RUNTIME_DIR: runtimeDir,
+      MINGLE_CLI_INSTALL_SH: fix.installer,
+      INSTALL_LOG: fix.installLog,
+      SUDO_LOG: fix.sudoLog,
+      FAKE_TAG: "v0.10.0-1",
+      RUNTIME: runtime,
+      PAYLOAD: runtimeJson(fresh.port, "tokNEW").trim(),
+    });
+    assert.equal(result.status, 0, `${result.stderr}\n${result.stdout}`);
+    assert.match(result.stdout, /sudo is not used/);
+    assert.match(result.stdout, /v0\.10\.0-1/);
+    assert.match(result.stdout, /does not enable the unit/);
+    assert.match(result.stdout, new RegExp(`console: http://127\\.0\\.0\\.1:${fresh.port}/#token=tokNEW`));
+    assert.equal(`${result.stdout}${result.stderr}`.includes("tokOLD"), false);
+    assert.equal(await readFile(fix.sudoLog, "utf8"), "");
+    assert.equal(await readFile(fix.installLog, "utf8"), "--print-latest\n--user\n");
+    const log = await readLog(fix.state);
+    assert.match(log, /--user daemon-reload[\s\S]*--user restart mingle-cli/);
+    assert.equal(log.includes("enable"), false);
+    assert.match(log, new RegExp(`env XDG=${runtimeDir.replaceAll("/", "\\/")}`));
+    assert.match(log, new RegExp(`env DBUS=unix:path=${runtimeDir.replaceAll("/", "\\/")}/bus`));
+  } finally {
+    await closeAll(servers);
+    await rm(fix.root, { recursive: true, force: true });
+  }
+});
+
+test("update uses sudo for /usr and does not fall back when sudo fails", async () => {
+  const fix = await updateFixture("deb");
+  const servers = [];
+  try {
+    const runtime = path.join(fix.data, "runtime.json");
+    const oldServer = await listen();
+    const fresh = await listen();
+    servers.push(oldServer.server, fresh.server);
+    await writeFile(runtime, runtimeJson(oldServer.port, "tokOLD"));
+    await writeFile(path.join(fix.state, "active"), "");
+    await writeExec(path.join(fix.state, "on-restart"), restartHook());
+    const base = {
+      HOME: fix.home,
+      MINGLE_HOME: fix.data,
+      PATH: `${fix.bin}:/usr/bin:/bin`,
+      STATE: fix.state,
+      LANG: "C",
+      MINGLE_CLI_SERVICE_INSTALL_ROOT: "/usr/bin",
+      MINGLE_CLI_INSTALL_SH: fix.installer,
+      INSTALL_LOG: fix.installLog,
+      SUDO_LOG: fix.sudoLog,
+      FAKE_TAG: "v0.4.16-10",
+      RUNTIME: runtime,
+      PAYLOAD: runtimeJson(fresh.port, "tokNEW").trim(),
+      XDG_RUNTIME_DIR: path.join(fix.root, "preset-xdg"),
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/preset/bus",
+    };
+    const result = run(["update"], base);
+    assert.equal(result.status, 0, `${result.stderr}\n${result.stdout}`);
+    assert.match(result.stdout, /requesting sudo to run install\.sh --system/);
+    assert.match(result.stdout, new RegExp(`console: http://127\\.0\\.0\\.1:${fresh.port}/#token=tokNEW`));
+    assert.match(await readFile(fix.sudoLog, "utf8"), /--system/);
+    assert.equal(await readFile(fix.installLog, "utf8"), "--print-latest\n--system\n");
+    const log = await readLog(fix.state);
+    assert.match(log, /--user daemon-reload[\s\S]*--user restart mingle-cli/);
+    assert.equal(log.includes("enable"), false);
+
+    await writeFile(fix.installLog, "");
+    await writeFile(fix.sudoLog, "");
+    await writeFile(path.join(fix.state, "log"), "");
+    const failed = run(["update"], { ...base, FAIL_SUDO: "1" });
+    assert.notEqual(failed.status, 0);
+    assert.match(failed.stderr, /sudo install\.sh --system failed/);
+    assert.match(failed.stderr, /user-prefix install was not used instead/);
+    assert.equal(await readFile(fix.installLog, "utf8"), "--print-latest\n");
+    assert.equal(await readLog(fix.state), "");
+  } finally {
+    await closeAll(servers);
+    await rm(fix.root, { recursive: true, force: true });
+  }
+});
+
+test("update keeps an /usr/local install on the archive path", async () => {
+  const fix = await updateFixture("local");
+  const servers = [];
+  try {
+    const runtime = path.join(fix.data, "runtime.json");
+    const current = await listen();
+    servers.push(current.server);
+    await writeFile(runtime, runtimeJson(current.port, "tokOLD"));
+    await writeFile(path.join(fix.state, "active"), "");
+    await writeExec(path.join(fix.state, "on-restart"), restartHook());
+    const fresh = await listen();
+    servers.push(fresh.server);
+    const result = run(["update"], {
+      HOME: fix.home,
+      MINGLE_HOME: fix.data,
+      PATH: `${fix.bin}:/usr/bin:/bin`,
+      STATE: fix.state,
+      LANG: "C",
+      MINGLE_CLI_SERVICE_INSTALL_ROOT: "/usr/local/bin",
+      MINGLE_CLI_INSTALL_SH: fix.installer,
+      INSTALL_LOG: fix.installLog,
+      SUDO_LOG: fix.sudoLog,
+      FAKE_TAG: "v0.4.16-10",
+      RUNTIME: runtime,
+      PAYLOAD: runtimeJson(fresh.port, "tokKEEP").trim(),
+      XDG_RUNTIME_DIR: path.join(fix.root, "preset-xdg"),
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/preset/bus",
+    });
+    assert.equal(result.status, 0, `${result.stderr}\n${result.stdout}`);
+    assert.match(result.stdout, /--system-local/);
+    assert.match(result.stdout, /dpkg is not used/);
+    assert.match(result.stdout, new RegExp(`console: http://127\\.0\\.0\\.1:${fresh.port}/#token=tokKEEP`));
+    assert.equal(await readFile(fix.installLog, "utf8"), "--print-latest\n--system-local\n");
+    assert.match(await readFile(fix.sudoLog, "utf8"), /--system-local/);
+    assert.equal((await readLog(fix.state)).includes("enable"), false);
+  } finally {
+    await closeAll(servers);
+    await rm(fix.root, { recursive: true, force: true });
+  }
+});
+
+test("update stops when a system install cannot find sudo", async () => {
+  const fix = await updateFixture("nosudo");
+  try {
+    await rm(path.join(fix.bin, "sudo"));
+    await writeExec(path.join(fix.bin, "sh"), "#!/bin/sh\nexec /bin/sh \"$@\"\n");
+    await writeExec(path.join(fix.bin, "cat"), "#!/bin/sh\nexec /bin/cat \"$@\"\n");
+    await writeExec(path.join(fix.bin, "id"), idBody("$(/usr/bin/id -u)"));
+    const result = run(["update"], {
+      HOME: fix.home,
+      PATH: fix.bin,
+      STATE: fix.state,
+      LANG: "C",
+      MINGLE_CLI_SERVICE_INSTALL_ROOT: "/usr/bin",
+      MINGLE_CLI_INSTALL_SH: fix.installer,
+      INSTALL_LOG: fix.installLog,
+      SUDO_LOG: fix.sudoLog,
+      FAKE_TAG: "v0.4.16-10",
+    });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /sudo is required to update the system install and was not found/);
+    assert.match(result.stderr, /A user-prefix copy was not created/);
+    assert.equal(await readFile(fix.installLog, "utf8"), "--print-latest\n");
+    assert.equal(await readLog(fix.state), "");
+  } finally {
+    await rm(fix.root, { recursive: true, force: true });
+  }
+});
+
+test("update as root installs the system package and does not touch the user bus", async () => {
+  const fix = await updateFixture("root");
+  try {
+    await writeExec(path.join(fix.bin, "id"), idBody("0"));
+    const result = run(["update"], {
+      HOME: fix.home,
+      PATH: `${fix.bin}:/usr/bin:/bin`,
+      STATE: fix.state,
+      LANG: "C",
+      MINGLE_CLI_SERVICE_INSTALL_ROOT: "/usr/bin",
+      MINGLE_CLI_INSTALL_SH: fix.installer,
+      INSTALL_LOG: fix.installLog,
+      SUDO_LOG: fix.sudoLog,
+      FAKE_TAG: "v0.4.16-10",
+    });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stdout, /package install succeeded/);
+    assert.match(result.stderr, /this shell is root/);
+    assert.match(result.stderr, /was not reloaded or restarted/);
+    assert.equal(await readFile(fix.sudoLog, "utf8"), "");
+    assert.equal(await readFile(fix.installLog, "utf8"), "--print-latest\n--system\n");
+    assert.equal(await readLog(fix.state), "");
+  } finally {
+    await rm(fix.root, { recursive: true, force: true });
+  }
+});
+
+test("update refuses an unpacked copy and a bad installer override", async () => {
+  const fix = await updateFixture("refuse");
+  try {
+    const unpacked = run(["update"], {
+      HOME: fix.home,
+      PATH: `${fix.bin}:/usr/bin:/bin`,
+      LANG: "C",
+      MINGLE_CLI_SERVICE_INSTALL_ROOT: path.join(fix.root, "unpacked"),
+      INSTALL_LOG: fix.installLog,
+    });
+    assert.equal(unpacked.status, 1);
+    assert.match(unpacked.stderr, /unpacked archive is not upgraded in place/);
+    assert.equal(await readFile(fix.installLog, "utf8"), "");
+
+    const relative = run(["update"], {
+      HOME: fix.home,
+      PATH: "/usr/bin:/bin",
+      LANG: "C",
+      MINGLE_CLI_SERVICE_INSTALL_ROOT: "relative/bin",
+    });
+    assert.equal(relative.status, 2);
+    assert.match(relative.stderr, /must be an absolute path/);
+
+    const missing = run(["update"], {
+      HOME: fix.home,
+      PATH: "/usr/bin:/bin",
+      LANG: "C",
+      MINGLE_CLI_SERVICE_INSTALL_ROOT: path.join(fix.home, ".local/bin"),
+      MINGLE_CLI_INSTALL_SH: path.join(fix.root, "missing-install.sh"),
+    });
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /MINGLE_CLI_INSTALL_SH not found/);
+
+    const badTag = run(["update"], {
+      HOME: fix.home,
+      PATH: `${fix.bin}:/usr/bin:/bin`,
+      LANG: "C",
+      MINGLE_CLI_SERVICE_INSTALL_ROOT: path.join(fix.home, ".local/bin"),
+      MINGLE_CLI_INSTALL_SH: fix.installer,
+      INSTALL_LOG: fix.installLog,
+      FAKE_TAG: "v0.4.16",
+    });
+    assert.equal(badTag.status, 1);
+    assert.match(badTag.stderr, /cannot compare installed 0\.4\.16-2 with published tag v0\.4\.16/);
+    assert.match(badTag.stderr, /not changing the install/);
+    const args = run(["update", "now"], { HOME: fix.home, PATH: "/usr/bin:/bin", LANG: "C" });
+    assert.equal(args.status, 2);
+  } finally {
+    await rm(fix.root, { recursive: true, force: true });
+  }
+});
+
+test("update finds the bundled installer from a user-prefix layout", async () => {
+  const fix = await updateFixture("bundle");
+  try {
+    const bindir = path.join(fix.home, ".local/bin");
+    const lib = path.join(fix.home, ".local/lib/mingle-cli");
+    await mkdir(bindir, { recursive: true });
+    await mkdir(lib, { recursive: true });
+    await copyFile(script, path.join(bindir, "mingle-cli-service"));
+    await chmod(path.join(bindir, "mingle-cli-service"), 0o755);
+    await copyFile(fix.installer, path.join(lib, "install.sh"));
+    await chmod(path.join(lib, "install.sh"), 0o755);
+    const result = spawnSync(path.join(bindir, "mingle-cli-service"), ["update"], {
+      encoding: "utf8",
+      env: {
+        HOME: fix.home,
+        PATH: `${fix.bin}:/usr/bin:/bin`,
+        STATE: fix.state,
+        LANG: "C",
+        INSTALL_LOG: fix.installLog,
+        SUDO_LOG: fix.sudoLog,
+        FAKE_TAG: "v0.4.16-2",
+      },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /already at the latest published/);
+    assert.equal(await readFile(fix.installLog, "utf8"), "--print-latest\n");
+    assert.equal(await readLog(fix.state), "");
+  } finally {
+    await rm(fix.root, { recursive: true, force: true });
+  }
+});
+
+test("update fetches install.sh only when the package did not include one", async () => {
+  const fix = await updateFixture("fetch");
+  try {
+    const curlLog = path.join(fix.state, "curl.log");
+    await writeFile(curlLog, "");
+    await writeExec(
+      path.join(fix.bin, "curl"),
+      `#!/bin/sh
+out=
+url=
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -o) out=$2; shift 2 ;;
+    -fsSL) shift ;;
+    http://*|https://*) url=$1; shift ;;
+    *) shift ;;
+  esac
+done
+printf '%s\\n' "$url" >> "$CURL_LOG"
+case "$url" in
+  https://raw.githubusercontent.com/AgentsRepos/mingle-cli/main/install.sh)
+    cp "$FAKE_INSTALLER" "$out"
+    ;;
+  *)
+    printf 'unexpected download %s\\n' "$url" >&2
+    exit 1
+    ;;
+esac
+`,
+    );
+    const result = run(["update"], {
+      HOME: fix.home,
+      PATH: `${fix.bin}:/usr/bin:/bin`,
+      STATE: fix.state,
+      LANG: "C",
+      MINGLE_CLI_SERVICE_INSTALL_ROOT: path.join(fix.home, ".local/bin"),
+      INSTALL_LOG: fix.installLog,
+      CURL_LOG: curlLog,
+      FAKE_INSTALLER: fix.installer,
+      FAKE_TAG: "v0.4.16-2",
+    });
+    assert.equal(result.status, 0, `${result.stderr}\n${result.stdout}`);
+    assert.match(result.stderr, /Fetching https:\/\/raw\.githubusercontent\.com\/AgentsRepos\/mingle-cli\/main\/install\.sh/);
+    assert.match(result.stderr, /SHA256SUMS/);
+    assert.equal(
+      await readFile(curlLog, "utf8"),
+      "https://raw.githubusercontent.com/AgentsRepos/mingle-cli/main/install.sh\n",
+    );
+    assert.equal(await readFile(fix.installLog, "utf8"), "--print-latest\n");
+  } finally {
+    await rm(fix.root, { recursive: true, force: true });
   }
 });
 

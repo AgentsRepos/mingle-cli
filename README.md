@@ -43,7 +43,7 @@ The script looks in the current directory first. `curl | sh` uses the directory 
 curl -fsSL https://raw.githubusercontent.com/AgentsRepos/mingle-cli/main/install.sh | sh
 ```
 
-On Debian or Ubuntu, run it as root. The latest stable release's `SHA256SUMS` lists the `.tar.gz` archives and the `.deb` packages, so this installs the `.deb` with `dpkg` and the command is `mingle-cli`. The package also installs `/usr/bin/mingle-cli-service`. User and system units call `mingle-cli-service run`. From your own session, `mingle-cli-service start`, `stop`, `restart`, `status`, and `daemon-reload` control the user unit. When `XDG_RUNTIME_DIR` or `DBUS_SESSION_BUS_ADDRESS` is empty, those commands fill the missing value from `/run/user/$(id -u)` if that directory and its `bus` socket exist. The package's postinst reloads systemd and does not enable or start the service. Details are in [systemd](#systemd).
+On Debian or Ubuntu, run it as root. The latest stable release's `SHA256SUMS` lists the `.tar.gz` archives and the `.deb` packages, so this installs the `.deb` with `dpkg` and the command is `mingle-cli`. The package also installs `/usr/bin/mingle-cli-service`. User and system units call `mingle-cli-service run`. From your own session, `mingle-cli-service start`, `stop`, `restart`, `status`, `daemon-reload`, and `update` control the user unit. `update` is described in [Update](#update). When `XDG_RUNTIME_DIR` or `DBUS_SESSION_BUS_ADDRESS` is empty, those commands fill the missing value from `/run/user/$(id -u)` if that directory and its `bus` socket exist. The package's postinst reloads systemd and does not enable or start the service. Details are in [systemd](#systemd).
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/AgentsRepos/mingle-cli/main/install.sh | sudo sh
@@ -58,6 +58,31 @@ To save this machine's packages and `SHA256SUMS` in the current directory withou
 ```
 
 `MINGLE_CLI_DOWNLOAD=1 ./install.sh` is the same switch. It does not download or rewrite `install.sh`. After that, `./install.sh` or `sudo ./install.sh` in that directory reuses the saved files.
+
+### Update
+
+Once this machine has a package that includes `update` (packaging version `0.4.16-2` or newer), run:
+
+```sh
+mingle-cli-service update
+```
+
+`update` installs the latest published release of **this** repository, AgentsRepos/mingle-cli. It runs `install.sh`, which downloads that release and checks `SHA256SUMS`. It does not download an archive from earayu/Mingle, and it does not rebuild upstream source on this machine.
+
+The command looks at the helper that is running:
+
+- `~/.local/bin` is a user-prefix install. `update` runs `install.sh --user` and does not use sudo, even when passwordless sudo would work.
+- `/usr/bin` is the `.deb`. `update` runs `install.sh --system`. That installs the `.deb` with `dpkg` when `SHA256SUMS` lists it. When this command is not already root, it runs `sudo` and says so before the prompt.
+- `/usr/local/bin` is a root archive install. `update` runs `install.sh --system-local`, which unpacks the checked archive under `/usr/local` and does not run `dpkg`. A `.deb` install would leave the old `/usr/local` binaries in place, and `PATH` often searches that directory first. Keeping the same prefix avoids that second copy.
+- An unpacked archive, or any other directory, is left alone. `update` does not install a second copy. Use `install.sh` to install it.
+
+If sudo is missing, or sudo fails, a system update stops with an error. It does not silently switch to `~/.local`.
+
+`mingle-cli --version` prints the upstream version (`0.4.16` for this pin), not the packaging revision. `update` compares the packaging version baked into `mingle-cli-service` with the latest published tag of this repository. If they are the same, it says so and does not replace files or restart the service. If this build is newer than the published release, it does not downgrade. Reinstalling the published release would replace the newer packaging with that older package, which is why the reinstall is skipped.
+
+After a newer package is installed, `update` fills the user bus the same way `daemon-reload` does, runs `systemctl --user daemon-reload`, then `restart`. `restart` prints the console URL in this terminal, including `#token=`. `update` does not enable the unit. `start`, `stop`, `restart`, and `status` still do not run `daemon-reload`. A system template such as `mingle-cli@alice` is not restarted; reload and restart that instance with `sudo systemctl` yourself.
+
+Published releases through `v0.4.16-1` do not include `update`. Until `v0.4.16-2` is published, those installs do not have the command. Upgrade once with the `install.sh` command in this section. That install is what adds `update`.
 
 ### Download a release asset
 
@@ -219,9 +244,10 @@ mingle-cli-service start
 mingle-cli-service stop
 mingle-cli-service restart
 mingle-cli-service status
+mingle-cli-service update
 ```
 
-`daemon-reload` runs `systemctl --user daemon-reload`. It reloads unit files that changed on disk. It does not start, stop, or enable the unit. `start` starts the user unit. When the unit is already running, it leaves that process in place. It waits until the process is listening, then prints the console URL in this terminal, including `#token=`. If the unit was already running, that line is the current URL. `restart` restarts the unit and waits until the new process is listening, then prints the new URL. The token in that line is the one created by the new process. `stop` stops the user unit. `status` shows `systemctl --user status` and, when the console is listening, the same URL. `start`, `stop`, `restart`, and `status` leave the loaded unit definition alone.
+`daemon-reload` runs `systemctl --user daemon-reload`. It reloads unit files that changed on disk. It does not start, stop, or enable the unit. `start` starts the user unit. When the unit is already running, it leaves that process in place. It waits until the process is listening, then prints the console URL in this terminal, including `#token=`. If the unit was already running, that line is the current URL. `restart` restarts the unit and waits until the new process is listening, then prints the new URL. The token in that line is the one created by the new process. `stop` stops the user unit. `status` shows `systemctl --user status` and, when the console is listening, the same URL. `start`, `stop`, `restart`, and `status` leave the loaded unit definition alone. `update` installs a newer published package and then runs `daemon-reload` and `restart`. See [Update](#update). It does not enable the unit, and the other four commands still do not run `daemon-reload`.
 
 These commands do not enable the unit. They do not run `mingle open`, and they do not need a display. The URL is taken from `~/.mingle/runtime.json`, or from `$MINGLE_HOME/runtime.json` when `MINGLE_HOME` is set. It is printed only after that port accepts a connection. Set `MINGLE_HOME` in a unit drop-in as well when the service should use the same directory.
 
@@ -259,7 +285,7 @@ systemctl --user disable --now mingle-cli
 
 [earayu/Mingle](https://github.com/earayu/Mingle) is the upstream project. Its Linux release is a desktop app that also carries this Node CLI. `mingle-cli` wraps that published CLI. It does not fork Mingle's source, and it does not add a separate implementation of the agent.
 
-The build pin lives in [`upstream.json`](upstream.json). `upstreamVersion` is the official release tag without the `v`. `packagingRevision` is this repository's package revision of that release. A new upstream version starts at packaging revision `1`. The current pin is upstream `0.4.16`, packaging revision `1`, so the package version is `0.4.16-1` and the release tag is `v0.4.16-1`. `mingle-cli-service` behavior is unchanged, including `daemon-reload` from pull request #16. The command uses the same user-bus path as `start`, `stop`, `restart`, and `status`: before `systemctl --user daemon-reload`, the helper fills `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` when they are unset and the user manager is already running. `daemon-reload` reloads unit files and does not start, stop, or enable the unit. `start`, `stop`, `restart`, and `status` still do not run `daemon-reload`. It is not official Mingle.
+The build pin lives in [`upstream.json`](upstream.json). `upstreamVersion` is the official release tag without the `v`. `packagingRevision` is this repository's package revision of that release. A new upstream version starts at packaging revision `1`. The current pin is upstream `0.4.16`, packaging revision `2`, so the package version is `0.4.16-2` and the release tag is `v0.4.16-2`. Official upstream stays at `0.4.16`. This revision adds `mingle-cli-service update`, which installs the latest published package from this repository through `install.sh` and `SHA256SUMS`. It does not download an earayu/Mingle archive. `daemon-reload` from pull request #16 is unchanged. The command uses the same user-bus path as `start`, `stop`, `restart`, and `status`: before `systemctl --user daemon-reload`, the helper fills `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` when they are unset and the user manager is already running. `daemon-reload` reloads unit files and does not start, stop, or enable the unit. `start`, `stop`, `restart`, and `status` still do not run `daemon-reload`. `update` runs `daemon-reload` and then `restart` only after it installs a newer package, and it does not enable the unit. It is not official Mingle.
 
 ## No upstream source in this repository
 
@@ -283,10 +309,10 @@ With no `--arch`, the build targets the machine you are on. A successful build p
 Artifacts:
 
 ```text
-dist/mingle-cli-0.4.16-1-linux-amd64.tar.gz
-dist/mingle-cli_0.4.16-1_amd64.deb
-dist/mingle-cli-0.4.16-1-linux-arm64.tar.gz
-dist/mingle-cli_0.4.16-1_arm64.deb
+dist/mingle-cli-0.4.16-2-linux-amd64.tar.gz
+dist/mingle-cli_0.4.16-2_amd64.deb
+dist/mingle-cli-0.4.16-2-linux-arm64.tar.gz
+dist/mingle-cli_0.4.16-2_arm64.deb
 dist/SHA256SUMS
 ```
 
@@ -299,8 +325,8 @@ GitHub Actions publishes those artifacts only after this workflow is on the defa
 3. From that `main` commit, tag the packaging version (`upstreamVersion` + `-` + `packagingRevision`):
 
    ```sh
-   git tag v0.4.16-1
-   git push origin v0.4.16-1
+   git tag v0.4.16-2
+   git push origin v0.4.16-2
    ```
 
 4. The **Release** workflow builds linux-amd64 and linux-arm64, runs the headless smoke test, and creates a GitHub Release for that tag. It uploads both archives, both `.deb` packages, and `SHA256SUMS`.

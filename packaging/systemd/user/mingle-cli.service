@@ -6,7 +6,10 @@
 # From a user shell (this does not enable the unit):
 #   mingle-cli-service daemon-reload
 #   mingle-cli-service start|stop|restart|status
+#   mingle-cli-service update
 # daemon-reload reloads unit files. start, stop, restart, and status do not.
+# update installs the latest published mingle-cli package, then daemon-reload
+# and restart. It does not enable the unit.
 # 这些命令在调用 systemctl --user 前，会补齐空的 XDG_RUNTIME_DIR
 # 和 DBUS_SESSION_BUS_ADDRESS（/run/user/UID 下的 bus 套接字存在时）。
 # 它们不执行 enable-linger，也不会自动 enable 单元。run 不改这两个变量。
