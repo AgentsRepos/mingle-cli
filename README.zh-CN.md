@@ -78,11 +78,11 @@ mingle-cli-service update
 
 系统安装时如果没有 sudo，或者 sudo 失败，命令会报错退出。它不会悄悄改成 `~/.local`。
 
-`mingle-cli --version` 打印的是上游版本（当前锁定为 `0.4.16`），不是打包修订号。`update` 用写在 `mingle-cli-service` 里的包装版本，和本仓库最新已发布标签比较。两者相同就明确说明，不替换文件，也不重启服务。如果当前构建比已发布的 Release 更新，则不会降级。重装已发布的 Release 会把较新的包装换成那个较旧的包，所以这里不重装。
+`mingle-cli --version` 打印的是上游版本（当前锁定为 `0.4.20`），不是打包修订号。`update` 用写在 `mingle-cli-service` 里的包装版本，和本仓库最新已发布标签比较。两者相同就明确说明，不替换文件，也不重启服务。如果当前构建比已发布的 Release 更新，则不会降级。重装已发布的 Release 会把较新的包装换成那个较旧的包，所以这里不重装。
 
 装上更新的包装之后，`update` 会像 `daemon-reload` 一样补齐用户总线，执行 `systemctl --user daemon-reload`，再 `restart`。`restart` 在当前终端打印带 `#token=` 的控制台 URL。`update` 不会 enable 单元。`start`、`stop`、`restart` 和 `status` 仍然不会执行 `daemon-reload`。`mingle-cli@alice` 这样的系统模板实例不会被重启；需要的话自己用 `sudo systemctl` 重新加载并重启。
 
-已发布的 `v0.4.16-1` 及更早版本没有 `update`。在 `v0.4.16-2` 发布之前，这些安装里没有这条命令。请先用本节上面的 `install.sh` 升级一次。这一次安装才会带上 `update`。
+已发布的 `v0.4.16-1` 及更早版本没有 `update`。包装版本 `0.4.16-2` 及更新的版本有这条命令。仍停在 `v0.4.16-1` 或更早版本的安装里没有它。请先用本节上面的 `install.sh` 升级一次。这一次安装才会带上 `update`。
 
 ### 自行下载 Release 文件
 
@@ -121,7 +121,7 @@ sha256sum -c SHA256SUMS
 
 ### 从其他机器访问
 
-官方 Mingle v0.4.16 把 API 绑在 `127.0.0.1`。`mingle-cli start` 只有 `--port` 和 `--no-open`，没有 `--host`，也不能改成监听 `0.0.0.0`。本打包项目没有改上游的这一行为，也不为此重新发布版本。
+官方 Mingle v0.4.20 把 API 绑在 `127.0.0.1`。`mingle-cli start` 只有 `--port` 和 `--no-open`，没有 `--host`，也不能改成监听 `0.0.0.0`。本打包项目没有改上游的这一行为，也不为此重新发布版本。
 
 `mingle-cli` 已经占用 `127.0.0.1:7419`。不要在同一台机器上再把转发程序绑到 `7419`，`0.0.0.0:7419` 会和它冲突。先安装 `socat`，然后在运行 Mingle 的这台机器上改用另一个对外端口：
 
@@ -285,7 +285,7 @@ systemctl --user disable --now mingle-cli
 
 [earayu/Mingle](https://github.com/earayu/Mingle) 是上游项目。它的 Linux 发行物是一个桌面应用，里面同时带有这个 Node CLI。`mingle-cli` 包装的是已经发布的那个 CLI。它不 fork Mingle 的源代码，也不另写一套 agent 实现。
 
-构建时锁定的版本写在 [`upstream.json`](upstream.json)。`upstreamVersion` 是不带 `v` 的官方 release 标签。`packagingRevision` 是本仓库对那一次官方发布的打包修订号。新的上游版本从打包修订号 `1` 开始。当前锁定的是上游 `0.4.16`、打包修订号 `2`，因此软件包版本是 `0.4.16-2`，发行标签是 `v0.4.16-2`。官方上游仍是 `0.4.16`。这一修订新增 `mingle-cli-service update`：它通过 `install.sh` 和 `SHA256SUMS` 安装本仓库已发布的最新包装，不会下载 earayu/Mingle 的安装包。来自 PR #16 的 `daemon-reload` 保持不变。该命令与 `start`、`stop`、`restart`、`status` 走同一条用户总线路径：在调用 `systemctl --user daemon-reload` 之前，若 `XDG_RUNTIME_DIR` 与 `DBUS_SESSION_BUS_ADDRESS` 未设置且用户管理器已在运行，助手会补上这两个变量。`daemon-reload` 只重新加载单元文件，不会启动、停止或 enable 单元。`start`、`stop`、`restart` 和 `status` 仍然不会调用 `daemon-reload`。`update` 只在装上更新的包装之后才执行 `daemon-reload` 和 `restart`，并且不会 enable 单元。它不是官方 Mingle。
+构建时锁定的版本写在 [`upstream.json`](upstream.json)。`upstreamVersion` 是不带 `v` 的官方 release 标签。`packagingRevision` 是本仓库对那一次官方发布的打包修订号。新的上游版本从打包修订号 `1` 开始。当前锁定的是上游 `0.4.20`、打包修订号 `1`，因此软件包版本是 `0.4.20-1`，发行标签是 `v0.4.20-1`。官方上游是 `0.4.20`。官方完整 Linux 压缩包的布局没有变化：`node/bin/node`、位于 `core/dist/cli/main.js` 的 CLI，以及 `core/dist/web` 里的网页控制台。桌面图形界面仍然不打包。`mingle-cli-service` 的行为与包装 `0.4.16-2` 相同，包括 `update`，以及来自 PR #16 的 `daemon-reload`。`update` 通过 `install.sh` 和 `SHA256SUMS` 安装本仓库已发布的最新包装，不会下载 earayu/Mingle 的安装包。该命令与 `start`、`stop`、`restart`、`status` 走同一条用户总线路径：在调用 `systemctl --user daemon-reload` 之前，若 `XDG_RUNTIME_DIR` 与 `DBUS_SESSION_BUS_ADDRESS` 未设置且用户管理器已在运行，助手会补上这两个变量。`daemon-reload` 只重新加载单元文件，不会启动、停止或 enable 单元。`start`、`stop`、`restart` 和 `status` 仍然不会调用 `daemon-reload`。`update` 只在装上更新的包装之后才执行 `daemon-reload` 和 `restart`，并且不会 enable 单元。它不是官方 Mingle。
 
 ## 仓库中不存放上游源代码
 
@@ -309,10 +309,10 @@ npm run build:all
 产物：
 
 ```text
-dist/mingle-cli-0.4.16-2-linux-amd64.tar.gz
-dist/mingle-cli_0.4.16-2_amd64.deb
-dist/mingle-cli-0.4.16-2-linux-arm64.tar.gz
-dist/mingle-cli_0.4.16-2_arm64.deb
+dist/mingle-cli-0.4.20-1-linux-amd64.tar.gz
+dist/mingle-cli_0.4.20-1_amd64.deb
+dist/mingle-cli-0.4.20-1-linux-arm64.tar.gz
+dist/mingle-cli_0.4.20-1_arm64.deb
 dist/SHA256SUMS
 ```
 
@@ -325,8 +325,8 @@ GitHub Actions 只有在该工作流已经位于默认分支、并且推送了�
 3. 在那个 `main` 提交上，为打包版本打标签（`upstreamVersion` + `-` + `packagingRevision`）：
 
    ```sh
-   git tag v0.4.16-2
-   git push origin v0.4.16-2
+   git tag v0.4.20-1
+   git push origin v0.4.20-1
    ```
 
 4. **Release** 工作流会构建 linux-amd64 和 linux-arm64，运行无界面冒烟测试，并为该标签创建 GitHub Release。它会上传两份压缩包、两个 `.deb` 和 `SHA256SUMS`。

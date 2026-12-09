@@ -31,7 +31,7 @@
 # mingle-cli --version prints only the upstream version, so update does not use it.
 set -eu
 
-PACKAGE_VERSION=0.4.16-2
+PACKAGE_VERSION=0.4.20-1
 INSTALLER_URL=https://raw.githubusercontent.com/AgentsRepos/mingle-cli/main/install.sh
 
 USER_UNIT=mingle-cli
@@ -88,8 +88,8 @@ and does not enable the unit. run does not change those two variables.
 start, stop, restart, and status do not run daemon-reload. After a unit
 file changes on disk, run daemon-reload, then start or restart. update is
 the command that does both after it installs a newer package.
-Releases through v0.4.16-1 do not include update. Until v0.4.16-2 is
-published, upgrade once with install.sh.
+Releases through v0.4.16-1 do not include update. Upgrade once with
+install.sh to reach a release that does.
 EOF
 }
 

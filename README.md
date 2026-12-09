@@ -78,11 +78,11 @@ The command looks at the helper that is running:
 
 If sudo is missing, or sudo fails, a system update stops with an error. It does not silently switch to `~/.local`.
 
-`mingle-cli --version` prints the upstream version (`0.4.16` for this pin), not the packaging revision. `update` compares the packaging version baked into `mingle-cli-service` with the latest published tag of this repository. If they are the same, it says so and does not replace files or restart the service. If this build is newer than the published release, it does not downgrade. Reinstalling the published release would replace the newer packaging with that older package, which is why the reinstall is skipped.
+`mingle-cli --version` prints the upstream version (`0.4.20` for this pin), not the packaging revision. `update` compares the packaging version baked into `mingle-cli-service` with the latest published tag of this repository. If they are the same, it says so and does not replace files or restart the service. If this build is newer than the published release, it does not downgrade. Reinstalling the published release would replace the newer packaging with that older package, which is why the reinstall is skipped.
 
 After a newer package is installed, `update` fills the user bus the same way `daemon-reload` does, runs `systemctl --user daemon-reload`, then `restart`. `restart` prints the console URL in this terminal, including `#token=`. `update` does not enable the unit. `start`, `stop`, `restart`, and `status` still do not run `daemon-reload`. A system template such as `mingle-cli@alice` is not restarted; reload and restart that instance with `sudo systemctl` yourself.
 
-Published releases through `v0.4.16-1` do not include `update`. Until `v0.4.16-2` is published, those installs do not have the command. Upgrade once with the `install.sh` command in this section. That install is what adds `update`.
+Published releases through `v0.4.16-1` do not include `update`. Packaging version `0.4.16-2` and newer do. Installs that are still on `v0.4.16-1` or older do not have the command. Upgrade once with the `install.sh` command in this section. That install is what adds `update`.
 
 ### Download a release asset
 
@@ -121,7 +121,7 @@ The program listens on `127.0.0.1` only. Data is stored in `~/.mingle`. Set `MIN
 
 ### Reach it from another machine
 
-Official Mingle v0.4.16 binds the API to `127.0.0.1`. `mingle-cli start` only accepts `--port` and `--no-open`. There is no `--host` flag and no option to bind `0.0.0.0`. This packaging does not change that upstream behavior and does not require a new release for it.
+Official Mingle v0.4.20 binds the API to `127.0.0.1`. `mingle-cli start` only accepts `--port` and `--no-open`. There is no `--host` flag and no option to bind `0.0.0.0`. This packaging does not change that upstream behavior and does not require a new release for it.
 
 `mingle-cli` already occupies `127.0.0.1:7419`, so do not bind a forwarder to port `7419` on the same machine. `0.0.0.0:7419` conflicts with that listener. Install `socat`, then on the machine that runs Mingle use a different public port:
 
@@ -285,7 +285,7 @@ systemctl --user disable --now mingle-cli
 
 [earayu/Mingle](https://github.com/earayu/Mingle) is the upstream project. Its Linux release is a desktop app that also carries this Node CLI. `mingle-cli` wraps that published CLI. It does not fork Mingle's source, and it does not add a separate implementation of the agent.
 
-The build pin lives in [`upstream.json`](upstream.json). `upstreamVersion` is the official release tag without the `v`. `packagingRevision` is this repository's package revision of that release. A new upstream version starts at packaging revision `1`. The current pin is upstream `0.4.16`, packaging revision `2`, so the package version is `0.4.16-2` and the release tag is `v0.4.16-2`. Official upstream stays at `0.4.16`. This revision adds `mingle-cli-service update`, which installs the latest published package from this repository through `install.sh` and `SHA256SUMS`. It does not download an earayu/Mingle archive. `daemon-reload` from pull request #16 is unchanged. The command uses the same user-bus path as `start`, `stop`, `restart`, and `status`: before `systemctl --user daemon-reload`, the helper fills `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` when they are unset and the user manager is already running. `daemon-reload` reloads unit files and does not start, stop, or enable the unit. `start`, `stop`, `restart`, and `status` still do not run `daemon-reload`. `update` runs `daemon-reload` and then `restart` only after it installs a newer package, and it does not enable the unit. It is not official Mingle.
+The build pin lives in [`upstream.json`](upstream.json). `upstreamVersion` is the official release tag without the `v`. `packagingRevision` is this repository's package revision of that release. A new upstream version starts at packaging revision `1`. The current pin is upstream `0.4.20`, packaging revision `1`, so the package version is `0.4.20-1` and the release tag is `v0.4.20-1`. Official upstream is `0.4.20`. The official full Linux archive layout is unchanged: `node/bin/node`, the CLI at `core/dist/cli/main.js`, and the browser console at `core/dist/web`. The desktop GUI is still omitted. `mingle-cli-service` behavior is unchanged from packaging `0.4.16-2`, including `update` and `daemon-reload` from pull request #16. `update` installs the latest published package from this repository through `install.sh` and `SHA256SUMS`. It does not download an earayu/Mingle archive. The command uses the same user-bus path as `start`, `stop`, `restart`, and `status`: before `systemctl --user daemon-reload`, the helper fills `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` when they are unset and the user manager is already running. `daemon-reload` reloads unit files and does not start, stop, or enable the unit. `start`, `stop`, `restart`, and `status` still do not run `daemon-reload`. `update` runs `daemon-reload` and then `restart` only after it installs a newer package, and it does not enable the unit. It is not official Mingle.
 
 ## No upstream source in this repository
 
@@ -309,10 +309,10 @@ With no `--arch`, the build targets the machine you are on. A successful build p
 Artifacts:
 
 ```text
-dist/mingle-cli-0.4.16-2-linux-amd64.tar.gz
-dist/mingle-cli_0.4.16-2_amd64.deb
-dist/mingle-cli-0.4.16-2-linux-arm64.tar.gz
-dist/mingle-cli_0.4.16-2_arm64.deb
+dist/mingle-cli-0.4.20-1-linux-amd64.tar.gz
+dist/mingle-cli_0.4.20-1_amd64.deb
+dist/mingle-cli-0.4.20-1-linux-arm64.tar.gz
+dist/mingle-cli_0.4.20-1_arm64.deb
 dist/SHA256SUMS
 ```
 
@@ -325,8 +325,8 @@ GitHub Actions publishes those artifacts only after this workflow is on the defa
 3. From that `main` commit, tag the packaging version (`upstreamVersion` + `-` + `packagingRevision`):
 
    ```sh
-   git tag v0.4.16-2
-   git push origin v0.4.16-2
+   git tag v0.4.20-1
+   git push origin v0.4.20-1
    ```
 
 4. The **Release** workflow builds linux-amd64 and linux-arm64, runs the headless smoke test, and creates a GitHub Release for that tag. It uploads both archives, both `.deb` packages, and `SHA256SUMS`.
