@@ -1049,10 +1049,10 @@ test("update reports the current published release and does not reinstall", asyn
       MINGLE_CLI_INSTALL_SH: fix.installer,
       INSTALL_LOG: fix.installLog,
       SUDO_LOG: fix.sudoLog,
-      FAKE_TAG: "v0.4.16-2",
+      FAKE_TAG: "v0.4.20-1",
     });
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /already at the latest published mingle-cli release v0\.4\.16-2/);
+    assert.match(result.stdout, /already at the latest published mingle-cli release v0\.4\.20-1/);
     assert.match(result.stdout, /not reinstalling, and not restarting/);
     assert.equal(result.stdout.includes("console:"), false);
     assert.equal(await readFile(fix.installLog, "utf8"), "--print-latest\n");
@@ -1157,7 +1157,7 @@ test("update uses sudo for /usr and does not fall back when sudo fails", async (
       MINGLE_CLI_INSTALL_SH: fix.installer,
       INSTALL_LOG: fix.installLog,
       SUDO_LOG: fix.sudoLog,
-      FAKE_TAG: "v0.4.16-10",
+      FAKE_TAG: "v0.4.20-2",
       RUNTIME: runtime,
       PAYLOAD: runtimeJson(fresh.port, "tokNEW").trim(),
       XDG_RUNTIME_DIR: path.join(fix.root, "preset-xdg"),
@@ -1210,7 +1210,7 @@ test("update keeps an /usr/local install on the archive path", async () => {
       MINGLE_CLI_INSTALL_SH: fix.installer,
       INSTALL_LOG: fix.installLog,
       SUDO_LOG: fix.sudoLog,
-      FAKE_TAG: "v0.4.16-10",
+      FAKE_TAG: "v0.4.20-2",
       RUNTIME: runtime,
       PAYLOAD: runtimeJson(fresh.port, "tokKEEP").trim(),
       XDG_RUNTIME_DIR: path.join(fix.root, "preset-xdg"),
@@ -1245,7 +1245,7 @@ test("update stops when a system install cannot find sudo", async () => {
       MINGLE_CLI_INSTALL_SH: fix.installer,
       INSTALL_LOG: fix.installLog,
       SUDO_LOG: fix.sudoLog,
-      FAKE_TAG: "v0.4.16-10",
+      FAKE_TAG: "v0.4.20-2",
     });
     assert.equal(result.status, 1, result.stdout);
     assert.match(result.stderr, /sudo is required to update the system install and was not found/);
@@ -1270,7 +1270,7 @@ test("update as root installs the system package and does not touch the user bus
       MINGLE_CLI_INSTALL_SH: fix.installer,
       INSTALL_LOG: fix.installLog,
       SUDO_LOG: fix.sudoLog,
-      FAKE_TAG: "v0.4.16-10",
+      FAKE_TAG: "v0.4.20-2",
     });
     assert.equal(result.status, 1, result.stdout);
     assert.match(result.stdout, /package install succeeded/);
@@ -1327,7 +1327,7 @@ test("update refuses an unpacked copy and a bad installer override", async () =>
       FAKE_TAG: "v0.4.16",
     });
     assert.equal(badTag.status, 1);
-    assert.match(badTag.stderr, /cannot compare installed 0\.4\.16-2 with published tag v0\.4\.16/);
+    assert.match(badTag.stderr, /cannot compare installed 0\.4\.20-1 with published tag v0\.4\.16/);
     assert.match(badTag.stderr, /not changing the install/);
     const args = run(["update", "now"], { HOME: fix.home, PATH: "/usr/bin:/bin", LANG: "C" });
     assert.equal(args.status, 2);
@@ -1356,7 +1356,7 @@ test("update finds the bundled installer from a user-prefix layout", async () =>
         LANG: "C",
         INSTALL_LOG: fix.installLog,
         SUDO_LOG: fix.sudoLog,
-        FAKE_TAG: "v0.4.16-2",
+        FAKE_TAG: "v0.4.20-1",
       },
     });
     assert.equal(result.status, 0, result.stderr);
@@ -1407,7 +1407,7 @@ esac
       INSTALL_LOG: fix.installLog,
       CURL_LOG: curlLog,
       FAKE_INSTALLER: fix.installer,
-      FAKE_TAG: "v0.4.16-2",
+      FAKE_TAG: "v0.4.20-1",
     });
     assert.equal(result.status, 0, `${result.stderr}\n${result.stdout}`);
     assert.match(result.stderr, /Fetching https:\/\/raw\.githubusercontent\.com\/AgentsRepos\/mingle-cli\/main\/install\.sh/);
